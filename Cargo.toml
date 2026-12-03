@@ -6,4 +6,5 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 base64 = "0.23.1"
+ed25519-dalek = { version = "3.0.0", features = ["pem"] }
 rsa = { version = "0.9.10", default-features = false, features = ["pem", "pkcs5", "sha2", "u64_digit"] }

@@ -1,28 +1,17 @@
 use std::string::FromUtf8Error;
 
 use base64::prelude::*;
-use rsa::signature::SignatureEncoding;
-use rsa::traits::SignatureScheme;
-use rsa::{
-    Pkcs1v15Sign, RsaPublicKey,
-    pkcs8::DecodePublicKey,
-    sha2::{Digest, Sha512},
-};
+
+use ed25519_dalek::{Verifier, pkcs8::DecodePublicKey};
 
 const PUBKEY: &str = "-----BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0CGvmv+fltzgJfW4g32Q
-bbxQzI76Ou+s8DKyNNUPlBRnahCMDaMtF7NwdRiU98nSHaClTk0WXRw3iTBGSdg3
-1Xvej5Kh26i8g0FHfBNXTP8BuIqAGgcnw7kYhAY+wOA/JMmNf3ncCn7Hqea6CJ9+
-kUFXnpF1C7N5XrFxJWKR5UstrOh3jBleoUdYxNO1J/6FegtGYzJXUgM0CiuPrzqW
-w4+YkX59mhkv8+wHuiGt1BD/nUdWqLIXKeH/Az4sjJFJftbDefPvBNZs/yLg86PA
-+TIIccbADK7iGFuF0MupitQKzYBx5KKvNBSj4fdFDyyNtpIxh3XzSixCODkCVa5c
-6wIDAQAB
------END PUBLIC KEY-----
-";
+MCowBQYDK2VwAyEApt4nGotsx74W+CMm5YXPyjCqZf4Bc7Phg7hCFuXnML0=
+-----END PUBLIC KEY-----";
 
 #[derive(Debug)]
 pub enum Error {
-    RsaPublicKeyError(rsa::pkcs8::spki::Error),
+    Ed25519Error(ed25519_dalek::ed25519::Error),
+    BadEd25519Signature(ed25519_dalek::pkcs8::spki::Error),
     BadPublicKeyUtf8EncodingError(FromUtf8Error),
     BadPublicKeyBase64EncodingError(base64::DecodeError),
     RsaSignatureFileError(rsa::signature::Error),
@@ -33,24 +22,6 @@ impl std::error::Error for Error {}
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "{}", self)
-    }
-}
-
-impl From<rsa::pkcs8::spki::Error> for Error {
-    fn from(err: rsa::pkcs8::spki::Error) -> Error {
-        Error::RsaPublicKeyError(err)
-    }
-}
-
-impl From<rsa::Error> for Error {
-    fn from(err: rsa::Error) -> Error {
-        Error::BadSignature(err)
-    }
-}
-
-impl From<rsa::signature::Error> for Error {
-    fn from(err: rsa::signature::Error) -> Error {
-        Error::RsaSignatureFileError(err)
     }
 }
 
@@ -66,6 +37,18 @@ impl From<base64::DecodeError> for Error {
     }
 }
 
+impl From<ed25519_dalek::ed25519::Error> for Error {
+    fn from(err: ed25519_dalek::ed25519::Error) -> Error {
+        Error::Ed25519Error(err)
+    }
+}
+
+impl From<ed25519_dalek::pkcs8::spki::Error> for Error {
+    fn from(err: ed25519_dalek::pkcs8::spki::Error) -> Error {
+        Error::BadEd25519Signature(err)
+    }
+}
+
 fn verify_signature(image_buf: &Vec<u8>, sig_buf: &[u8], pubkey: &str) -> Result<(), Error> {
     assert!(!pubkey.is_empty());
     println!("b64 decode and such: {}", pubkey);
@@ -74,12 +57,10 @@ fn verify_signature(image_buf: &Vec<u8>, sig_buf: &[u8], pubkey: &str) -> Result
     let utf8 = String::from_utf8(b64)?;
     println!("rsa public key decode and such");
     println!("{}", utf8);
-    let key = rsa::RsaPublicKey::from_public_key_pem(&utf8)?;
+    let key = ed25519_dalek::VerifyingKey::from_public_key_pem(&utf8)?;
     println!("do rest of verify");
-    let signature = rsa::pkcs1v15::Signature::try_from(sig_buf)?;
-    let scheme = Pkcs1v15Sign::new::<Sha512>();
-    let hash = Sha512::digest(image_buf);
-    key.verify(scheme, &hash, signature.to_bytes().as_ref())?;
+    let signature = ed25519_dalek::Signature::from_slice(sig_buf)?;
+    key.verify(image_buf, &signature)?;
 
     Ok(())
 }
@@ -103,7 +84,7 @@ mod tests {
         // MUST USE --wrap=0 or the base64 crate will choke on the newlines and blow the stack
         let res = Command::new("base64")
             .arg("--wrap=0")
-            .arg("./testpub.pem")
+            .arg("./src/pub.pem")
             .output()?;
         let pubkey_base64 = String::from_utf8(res.stdout)?;
 
